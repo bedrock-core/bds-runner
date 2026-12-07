@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fetchBds } from './download';
-import { writeConfigSchema } from '../server/schema';
-import { detectPin, writeDetectedConfig } from './detect';
+import { fetchBds } from './download.ts';
+import { writeConfigSchema } from '../server/schema.ts';
+import { detectPin, writeDetectedConfig } from './detect.ts';
 import {
   cacheDir,
   CONFIG_FILE,
@@ -12,8 +12,8 @@ import {
   projectRoot,
   schemaFile,
   serverExecutable,
-} from './paths';
-import { LATEST, resolveVersion } from './versions';
+} from './paths.ts';
+import { LATEST, resolveVersion } from './versions.ts';
 
 export interface ResolvedBds {
   dir: string;
@@ -48,7 +48,9 @@ async function withLock<T>(lockPath: string, work: () => Promise<T>): Promise<T>
 
       await handle.close();
       break;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+
       const age = await fs.stat(lockPath).then(s => Date.now() - s.mtimeMs, () => Infinity);
 
       if (age > staleAfterMs) {
@@ -133,7 +135,8 @@ async function locateBds(options: ResolveOptions): Promise<ResolvedBds> {
 
   if (
     !process.env.BC_BDS_PATH
-    && options.version === undefined
+    && options.channel === undefined && process.env.BC_BDS_CHANNEL === undefined
+    && options.version === undefined && process.env.BC_BDS_VERSION === undefined
     && options.configPath === undefined
     && !offline
     && findConfig() === undefined

@@ -3,7 +3,7 @@
  * URL, size and `sha1` of every build, and which build each channel currently points at. The index
  * hosts no binaries; every `download_url` points at minecraft.net.
  */
-import type { Channel } from './download';
+import type { Channel } from './download.ts';
 
 const RAW_ROOT = 'https://raw.githubusercontent.com/Bedrock-OSS/BDS-Versions/main';
 

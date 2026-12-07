@@ -1,8 +1,10 @@
 {
 	"compilerOptions": {
 		"target": "esnext",
-		"module": "esnext",
-		"moduleResolution": "bundler",
+		"module": "NodeNext",
+		"rewriteRelativeImportExtensions": true,
+		"erasableSyntaxOnly": true,
+		"verbatimModuleSyntax": true,
 		"resolveJsonModule": true,
 		"allowJs": false,
 		"checkJs": false,
@@ -24,6 +26,7 @@
 	},
 	"include": [
 		"src/**/*",
+		"scripts/**/*.mts",
 		"vitest.config.ts"
 	],
 	"exclude": [

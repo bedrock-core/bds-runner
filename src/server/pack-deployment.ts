@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { PackInfo, PackVersion } from './packs';
+import type { PackInfo, PackVersion } from './packs.ts';
 
 interface Manifest {
   header?: { uuid?: string; version?: unknown };

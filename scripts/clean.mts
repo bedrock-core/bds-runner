@@ -20,19 +20,19 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let removed = 0;
 
-function drop(target) {
+function drop(target: string): void {
   rmSync(target, { recursive: true, force: true });
-  console.log(`removed ${relative(root, target)}`);
+  console.info(`removed ${relative(root, target)}`);
   removed++;
 }
 
 /** Depth-first, and a disposable directory is dropped whole rather than walked into. */
-function sweep(dir) {
+function sweep(dir: string): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const target = join(dir, entry.name);
 
     if (entry.isDirectory()) {
-      if (SKIP.has(entry.name)) continue;
+      if (SKIP.has(entry.name)) { continue; }
 
       if (DISPOSABLE.has(entry.name)) { drop(target); continue; }
 
@@ -43,4 +43,4 @@ function sweep(dir) {
 
 sweep(root);
 
-console.log(removed === 0 ? 'nothing to remove' : `${removed} ${removed === 1 ? 'path' : 'paths'} removed`);
+console.info(removed === 0 ? 'nothing to remove' : `${removed} ${removed === 1 ? 'path' : 'paths'} removed`);

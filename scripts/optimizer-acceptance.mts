@@ -3,11 +3,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createJiti } from 'jiti';
+import { optimizePacks, type OptimizeMode, type OptimizeOptions, type OptimizeResult } from '../src/index.ts';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
-const jiti = createJiti(import.meta.url);
-const { optimizePacks } = await jiti.import('../src/index.ts');
 const modern = process.argv[2] ?? '1.26.70.23';
 const legacy = process.argv[3] ?? '1.26.60.30';
 const base = path.join(repository, '.bds/optimizer-acceptance');
@@ -45,8 +43,14 @@ for (const fixture of fixtures) {
   await fs.writeFile(path.join(dir, 'texts/en_US.lang'), 'fixture.name=Optimizer\n');
 }
 
-async function inventory(dir) {
-  const result = [];
+interface InventoryEntry {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+async function inventory(dir: string): Promise<InventoryEntry[]> {
+  const result: InventoryEntry[] = [];
 
   for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
@@ -63,12 +67,27 @@ async function inventory(dir) {
   return result.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-const cases = [];
+interface AcceptanceCase {
+  name: string;
+  version: string;
+  expected: OptimizeMode | 'reject native output format mismatch' | 'rejected without clearing output';
+  result?: OptimizeResult;
+  error?: string;
+  files?: InventoryEntry[];
+}
 
-async function convert(name, packsDir, version, options, expected) {
+const cases: AcceptanceCase[] = [];
+
+async function convert(
+  name: string,
+  packsDir: string,
+  version: string,
+  options: Pick<OptimizeOptions, 'mode' | 'unpack'>,
+  expected: OptimizeMode,
+): Promise<string> {
   const outDir = path.join(root, name);
   const before = await inventory(packsDir);
-  const logs = [];
+  const logs: string[] = [];
   const result = await optimizePacks({ packsDir, outDir, bdsVersion: version,
     bdsChannel: 'preview', offline: true, echo: true,
     onProgress: message => logs.push(message), ...options });
@@ -115,27 +134,31 @@ async function convert(name, packsDir, version, options, expected) {
   return outDir;
 }
 
-const sources = new Map([['unpacked', input]]);
+const sources = new Map<OptimizeMode, string>([['unpacked', input]]);
 
-for (const mode of ['brpak', 'brarchive', 'unpacked']) {
+for (const mode of ['brpak', 'brarchive', 'unpacked'] as const) {
   const output = await convert(`modern-unpacked-to-${mode}`, input, modern, { mode }, mode);
 
   sources.set(mode, output);
 }
 
-for (const from of ['brpak', 'brarchive']) {
-  for (const mode of ['brpak', 'brarchive', 'unpacked']) {
+for (const from of ['brpak', 'brarchive'] as const) {
+  const source = sources.get(from);
+
+  assert(source, `missing ${from} fixture`);
+
+  for (const mode of ['brpak', 'brarchive', 'unpacked'] as const) {
     const name = `modern-${from}-to-${mode}`;
 
     try {
-      await convert(name, sources.get(from), modern, { mode }, mode);
+      await convert(name, source, modern, { mode }, mode);
     } catch (error) {
       if (modern !== '1.26.70.23' || mode !== 'brarchive'
-        || !/wrote unpacked.*expected brarchive/.test(error.message)) { throw error; }
+        || !(error instanceof Error) || !/wrote unpacked.*expected brarchive/.test(error.message)) { throw error; }
 
       const files = await inventory(path.join(root, name));
 
-      assert(!files.some(file => /\.(?:brarchive|brpak)$/.test(file.path)));
+      assert.deepEqual(files, []);
       cases.push({ name, version: modern, expected: 'reject native output format mismatch', error: error.message, files });
       console.info(`PASS ${name}: rejected native output format mismatch`);
     }
@@ -143,7 +166,10 @@ for (const from of ['brpak', 'brarchive']) {
 }
 
 await convert('modern-default', input, modern, {}, 'brpak');
-const unpacked = await convert('modern-unpack-alias', sources.get('brpak'), modern, { unpack: true }, 'unpacked');
+const brpak = sources.get('brpak');
+
+assert(brpak, 'missing BRPAK fixture');
+const unpacked = await convert('modern-unpack-alias', brpak, modern, { unpack: true }, 'unpacked');
 
 await convert('modern-brpak-via-unpacked-to-brarchive', unpacked, modern, { mode: 'brarchive' }, 'brarchive');
 const archived = await convert('legacy-default', input, legacy, {}, 'brarchive');
@@ -162,9 +188,9 @@ await assert.rejects(optimizePacks({ packsDir: input, outDir, bdsVersion: legacy
 assert.equal(await fs.readFile(sentinel, 'utf8'), 'unchanged');
 cases.push({ name: 'legacy-unsupported-brpak', version: legacy, expected: 'rejected without clearing output' });
 
-const sourceHashes = {};
+const sourceHashes: Record<string, string> = {};
 
-for (const file of ['src/bds/optimize.ts', 'src/cli.ts', 'src/index.ts', 'scripts/optimizer-acceptance.mjs']) {
+for (const file of ['src/bds/optimize.ts', 'src/cli.ts', 'src/index.ts', 'scripts/optimizer-acceptance.mts']) {
   sourceHashes[file] = createHash('sha256').update(await fs.readFile(path.join(repository, file))).digest('hex');
 }
 

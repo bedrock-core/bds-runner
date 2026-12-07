@@ -14,15 +14,15 @@ import {
   serverDir,
   serverExecutable,
   type VersionOverride,
-} from './bds/paths';
-import { detectPin } from './bds/detect';
-import { type OptimizeMode, optimizePacks } from './bds/optimize';
-import { channelOf, fetchIndex, LATEST } from './bds/versions';
-import { resolveBds } from './bds/resolve';
-import { formatSummary } from './report/summary';
-import { runGameTests } from './run';
-import { writeConfigSchema } from './server/schema';
-import { testEvents } from './report/events';
+} from './bds/paths.ts';
+import { detectPin } from './bds/detect.ts';
+import { type OptimizeMode, optimizePacks } from './bds/optimize.ts';
+import { channelOf, fetchIndex, LATEST } from './bds/versions.ts';
+import { resolveBds } from './bds/resolve.ts';
+import { formatSummary } from './report/summary.ts';
+import { runGameTests } from './run.ts';
+import { writeConfigSchema } from './server/schema.ts';
+import { testEvents } from './report/events.ts';
 
 /**
  *   0  every test passed, or only known failures did
@@ -42,11 +42,11 @@ bc-bds — run Minecraft GameTests on a Bedrock Dedicated Server
   bc-bds fetch                 download and cache the server
   bc-bds where                 print the resolved server directory and version
 
-Which server build (any command). Defaults to the newest stable build:
+Build selection for run, optimize, fetch and where:
   --bds-version <v>            an exact build, or "latest"
   --bds-channel <c>            stable | preview
   --config <path>              a bds-runner.json to read instead of searching
-  --instance <name>            executable instance name (default: selected build version)
+  --instance <name>            executable instance for run or where (default: selected build version)
 
 Options for \`run\`:
   --packs <dir>                single pack or a folder of built packs; repeatable, so
@@ -61,7 +61,7 @@ Options for \`run\`:
   --allow-script-errors        report uncaught script errors without failing
   --origin "<x> <y> <z>"       where to place the test plots     (default "8 -60 8")
   --idle <seconds>             quiet time that ends a run                (default 45)
-  --timeout <seconds>          wall-clock limit for the whole run       (default 900)
+  --timeout <seconds>          time limit for GameTest execution       (default 900)
   --port <n>                   server port                            (default 19140)
   --fresh                      recreate the server tree and world from scratch
   --keep-alive                 after the results, keep the server up so you can
@@ -93,25 +93,47 @@ interface Args {
   flags: Set<string>;
 }
 
+const buildOptions = ['bds-version', 'bds-channel', 'config'];
+const optionsByCommand: Record<string, { values: string[]; flags: string[] }> = {
+  run: {
+    values: [...buildOptions, 'packs', 'tag', 'test', 'tests-file', 'expect-registered', 'known-failure', 'origin',
+      'idle', 'timeout', 'port', 'instance', 'debug-port', 'debug-timeout', 'profile-dir', 'json'],
+    flags: ['all', 'events', 'allow-script-errors', 'fresh', 'keep-alive', 'offline', 'profile', 'debug', 'quiet'],
+  },
+  optimize: { values: [...buildOptions, 'packs', 'out', 'mode'], flags: ['unpack', 'verbose', 'offline'] },
+  fetch: { values: buildOptions, flags: [] },
+  where: { values: [...buildOptions, 'port', 'instance'], flags: [] },
+  capabilities: { values: [], flags: [] },
+  help: { values: [], flags: [] },
+};
+
 function parseArgs(argv: string[]): Args {
+  const [command = 'help', ...options] = argv;
   const values = new Map<string, string[]>();
   const flags = new Set<string>();
-  const command = argv[0] ?? 'help';
+  const spec = Object.hasOwn(optionsByCommand, command) ? optionsByCommand[command] : undefined;
 
-  for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i];
+  if (!spec) { throw new Error(`Unknown command "${command}". Run bc-bds help for usage.`); }
 
-    if (!arg.startsWith('--')) { continue; }
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i];
+    const key = option.slice(2);
 
-    const key = arg.slice(2);
-    const next = argv[i + 1];
-
-    if (next === undefined || next.startsWith('--')) {
-      flags.add(key);
-    } else {
-      values.set(key, [...values.get(key) ?? [], next]);
-      i++;
+    if (!option.startsWith('--') || (!spec.flags.includes(key) && !spec.values.includes(key))) {
+      throw new Error(`Unknown option for ${command}: ${option}`);
     }
+
+    if (spec.flags.includes(key)) { flags.add(key); continue; }
+
+    const value = options[++i];
+
+    if (!value || value.startsWith('--')) { throw new Error(`${option} requires a value`); }
+
+    if (values.has(key) && !(command === 'run' && ['packs', 'known-failure'].includes(key))) {
+      throw new Error(`${option} may only be specified once`);
+    }
+
+    values.set(key, [...values.get(key) ?? [], value]);
   }
 
   return { command, values, flags };
@@ -209,7 +231,7 @@ async function commandRun(args: Args): Promise<number> {
       fresh: args.flags.has('fresh'),
       offline: args.flags.has('offline'),
       keepAlive: args.flags.has('keep-alive'),
-      debug: args.flags.has('debug') || first(args, 'debug-port') !== undefined ? { port: number(args, 'debug-port'), timeoutMs: number(args, 'debug-timeout') === undefined ? undefined : number(args, 'debug-timeout')! * 1000 } : undefined,
+      debug: args.flags.has('debug') || first(args, 'debug-port') !== undefined || first(args, 'debug-timeout') !== undefined ? { port: number(args, 'debug-port'), timeoutMs: number(args, 'debug-timeout') === undefined ? undefined : number(args, 'debug-timeout')! * 1000 } : undefined,
       profile: args.flags.has('profile') || first(args, 'profile-dir') !== undefined ? { directory: first(args, 'profile-dir') } : undefined,
       allowScriptErrors: args.flags.has('allow-script-errors'),
       echo: !events && !args.flags.has('quiet'),
@@ -383,7 +405,9 @@ async function commandWhere(args: Args): Promise<number> {
   // A project with no config gets its build detected on the next run, so that is the build this
   // report is about. `where` works it out the same way and writes nothing: it reports, it does
   // not decide.
-  const detected = config === undefined && override.version === undefined && !process.env.BC_BDS_PATH
+  const canDetect = config === undefined && override.version === undefined && override.channel === undefined
+    && !process.env.BC_BDS_PATH && !process.env.BC_BDS_VERSION && !process.env.BC_BDS_CHANNEL;
+  const detected = canDetect
     ? await detectPin(projectRoot(), platform).catch(() => undefined)
     : undefined;
 
@@ -394,7 +418,7 @@ async function commandWhere(args: Args): Promise<number> {
   process.stdout.write(`selected: ${pinned.version} (${pinned.channel}, ${platform})\n`);
   process.stdout.write(`config:   ${config ?? 'none found'}\n`);
 
-  if (config === undefined && override.version === undefined && !process.env.BC_BDS_PATH) {
+  if (canDetect) {
     process.stdout.write(detected === undefined
       ? 'detected: nothing — no manifest declares min_engine_version, so the newest stable build is used\n'
       : `detected: min_engine_version ${detected.floor} in ${detected.manifests} manifest(s);`
@@ -403,7 +427,16 @@ async function commandWhere(args: Args): Promise<number> {
 
   process.stdout.write(`project:  ${projectRoot()}\n`);
 
-  if (process.env.BC_BDS_PATH) { process.stdout.write(`override: BC_BDS_PATH=${process.env.BC_BDS_PATH}\n`); }
+  if (process.env.BC_BDS_PATH) {
+    const external = await resolveBds({ ...override, offline: true });
+
+    process.stdout.write(`override: BC_BDS_PATH=${external.dir}\n`);
+    process.stdout.write(`server:   ${serverDir(path.basename(external.dir), selected.instance)}\n`);
+    process.stdout.write(`ports:    ${selected.port}/${selected.port + 1} (UDP)\n`);
+    process.stdout.write(`schema:   ${schemaFile()}\n`);
+
+    return EXIT.ok;
+  }
 
   const index = await fetchIndex(platform);
   const { current: latest, versions: published } = channelOf(index, pinned.channel);
@@ -439,9 +472,13 @@ async function commandWhere(args: Args): Promise<number> {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const args = parseArgs(argv);
+  if (argv[0] === '--help' || argv[0] === '-h' || argv[1] === '--help') {
+    process.stdout.write(USAGE);
 
-  if (args.flags.has('instance')) { throw new Error('--instance requires a name.'); }
+    return EXIT.ok;
+  }
+
+  const args = parseArgs(argv);
 
   switch (args.command) {
     case 'capabilities':
@@ -459,9 +496,13 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2))
-  .then((code) => { process.exitCode = code; })
-  .catch((error: unknown) => {
+export async function runCli(): Promise<void> {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error) {
     process.stderr.write(`\nbc-bds failed: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = EXIT.infrastructure;
-  });
+  }
+}
+
+if (import.meta.main) { await runCli(); }

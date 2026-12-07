@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig, resolveInstance, serverDir, validateInstanceName } from '../paths';
+import { loadConfig, resolveInstance, serverDir, validateInstanceName } from '../paths.ts';
 
 describe('configured world experiments', () => {
   const directories: string[] = [];

@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { serverDir as serverDirFor, serverExecutable } from '../bds/paths';
-import { type PropertyValue, renderServerProperties } from './properties';
+import { serverDir as serverDirFor, serverExecutable, validateDirectoryName } from '../bds/paths.ts';
+import { type PropertyValue, renderServerProperties } from './properties.ts';
 
 /** Modules the world's scripts may import. Written explicitly so the run does not depend on a build's default `permissions.json`. */
 const ALLOWED_MODULES = [
@@ -54,6 +54,7 @@ export async function provisionServer(options: ProvisionOptions): Promise<Provis
   const { cacheDir, version, instance, levelName, port, watchdogHangMs, lanVisible = false, properties, fresh = false } = options;
   const onProgress = options.onProgress ?? ((): void => {});
 
+  validateDirectoryName(levelName);
   const dir = serverDirFor(version, instance);
   const source = await fs.realpath(cacheDir);
   const relative = path.relative(dir, source);

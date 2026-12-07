@@ -1,4 +1,4 @@
-import { parseReport } from './parse';
+import { parseReport } from './parse.ts';
 
 export interface TestEvent { type: 'test.started' | 'test.passed' | 'test.failed'; id: string; error?: string }
 

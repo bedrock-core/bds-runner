@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { discardWorld, provisionServer } from '../provision';
+import { discardWorld, provisionServer } from '../provision.ts';
 
 const roots: string[] = [];
 

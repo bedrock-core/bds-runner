@@ -51,14 +51,24 @@ export function bdsHome(): string {
 
 /** Extracted server builds, one per version and platform. Runs use a copy; see `serverDir`. */
 export function cacheDir(version: string, platform = platformKey()): string {
+  validateInstanceName(version);
+  validateInstanceName(platform);
+
   return path.join(bdsHome(), 'cache', version, platform);
 }
 
 /** A named instance keeps its path across builds; otherwise the version names the server tree. */
 export function serverDir(version: string, instance?: string): string {
-  if (instance !== undefined) { validateInstanceName(instance); }
+  if (instance === undefined) { validateDirectoryName(version); } else { validateInstanceName(instance); }
 
   return path.join(bdsHome(), 'server', instance ?? version);
+}
+
+export function validateDirectoryName(name: string): void {
+  if (!name || /[<>:"/\\|?*\p{Cc}]/u.test(name) || /[ .]$/.test(name)
+    || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) {
+    throw new Error(`Invalid BDS directory name: ${JSON.stringify(name)}`);
+  }
 }
 
 /** Instance names are portable directory names on Windows and Linux. */
@@ -162,7 +172,7 @@ function readConfig(file: string): Partial<RunnerConfig> {
     throw new Error(`${file} is not valid JSON`, { cause });
   }
 
-  if (typeof parsed !== 'object' || parsed === null) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error(`${file} must contain a JSON object`);
   }
 

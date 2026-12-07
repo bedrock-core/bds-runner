@@ -1,26 +1,4 @@
-import type { Summary, Verdict } from './parse';
-
-const ANSI = {
-  reset: '[0m',
-  dim: '[2m',
-  red: '[31m',
-  green: '[32m',
-  yellow: '[33m',
-  bold: '[1m',
-};
-
-/** Colour is noise in a CI log that does not render it, so only use it on a real terminal. */
-function paint(text: string, colour: keyof typeof ANSI): string {
-  return process.stdout.isTTY ? `${ANSI[colour]}${text}${ANSI.reset}` : text;
-}
-
-function icon(verdict: Verdict): string {
-  switch (verdict.outcome) {
-    case 'pass': return paint('✓', 'green');
-    case 'fail': return paint('✗', 'red');
-    default: return paint('?', 'yellow');
-  }
-}
+import type { Summary } from './parse.ts';
 
 export interface FormatOptions {
   summary: Summary;
@@ -55,55 +33,51 @@ export function formatSummary(options: FormatOptions): string {
   const regressions = failures.filter(v => !knownFailures.includes(v.id));
 
   for (const verdict of failures) {
-    const known = knownFailures.includes(verdict.id) ? paint(' (known)', 'dim') : '';
+    const known = knownFailures.includes(verdict.id) ? ' (known)' : '';
 
-    out.push(`  ${icon(verdict)} ${verdict.id}${known}`);
+    out.push(`  ${verdict.outcome === 'fail' ? '✗' : '?'} ${verdict.id}${known}`);
 
-    if (verdict.error) { out.push(`      ${paint(verdict.error, 'dim')}`); }
+    if (verdict.error) { out.push(`      ${verdict.error}`); }
 
     for (const line of contextFor(transcript, verdict.id)) {
-      out.push(`      ${paint(line, 'dim')}`);
+      out.push(`      ${line}`);
     }
 
     out.push('');
   }
 
   const parts = [
-    paint(`${summary.passed} passed`, summary.passed > 0 ? 'green' : 'dim'),
+    `${summary.passed} passed`,
     `${summary.failed} failed`,
   ];
 
   if (summary.absent > 0) { parts.push(`${summary.absent} absent`); }
 
-  if (summary.unobservable > 0) { parts.push(`${summary.unobservable} unobservable`); }
-
-  const headline = regressions.length === 0
-    ? paint('✓', 'green')
-    : paint('✗', 'red');
+  const headline = regressions.length === 0 && !summary.infraError ? '✓' : '✗';
 
   out.push(
-    `${headline} ${paint(parts.join(', '), 'bold')}`
-    + paint(`   (${summary.tag ?? 'no tag'}, BDS ${bdsVersion}, ${seconds}s)`, 'dim'),
+    `${headline} ${parts.join(', ')}`
+    + `   (${summary.tag ?? 'no tag'}, BDS ${bdsVersion}, ${seconds}s)`,
   );
 
   if (knownFailures.length > 0 && failures.length > 0) {
     const knownHit = failures.filter(v => knownFailures.includes(v.id)).length;
 
-    out.push(paint(`  ${knownHit} of ${failures.length} failure(s) are known and expected`, 'dim'));
+    out.push(`  ${knownHit} of ${failures.length} failure(s) are known and expected`);
   }
 
   // Shown whether or not they fail the run: an exception no test could see is worth reading even
   // when the caller has opted out of failing on it.
   if (summary.scriptErrors.length > 0) {
     out.push('');
-    out.push(paint(`  ${summary.scriptErrors.length} uncaught script error(s), seen by no test:`, 'yellow'));
+    out.push(`  ${summary.scriptErrors.length} uncaught script error(s), seen by no test:`);
 
-    for (const error of summary.scriptErrors) { out.push(paint(`      ${error}`, 'dim')); }
+    for (const error of summary.scriptErrors) { out.push(`      ${error}`); }
   }
 
   if (summary.infraError) {
     out.push('');
-    out.push(paint(`  infrastructure: ${summary.infraError}`, 'red'));
+    out.push(`  infrastructure: ${summary.infraError}`);
   }
 
   return out.join('\n');

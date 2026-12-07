@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, describe, expect, it } from 'vitest';
-import { parseReport, reconcile, summarise } from '../parse';
+import { parseReport, reconcile, summarise } from '../parse.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string): string => readFileSync(path.join(here, 'fixtures', name), 'utf8');

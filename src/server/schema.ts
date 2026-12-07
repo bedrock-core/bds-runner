@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CONFIG_FILE } from '../bds/paths';
-import { MANAGED_PROPERTIES } from './properties';
+import { CONFIG_FILE } from '../bds/paths.ts';
+import { MANAGED_PROPERTIES } from './properties.ts';
 
 /** One `server.properties` key as the server ships it: its default and the comment that documents it. */
 export interface PropertySpec {

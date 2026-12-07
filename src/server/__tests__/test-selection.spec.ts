@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { testSelection } from '../test-selection';
-import { testEvents } from '../../report/events';
-import { summariseSelection } from '../../report/selection';
-import { runGameTests } from '../../run';
+import { testSelection } from '../test-selection.ts';
+import { testEvents } from '../../report/events.ts';
+import { summariseSelection } from '../../report/selection.ts';
+import { runGameTests } from '../../run.ts';
 
 describe('IDE test selection and verdicts', () => {
   it('selects an individual test, tagged suite or default set', () => {

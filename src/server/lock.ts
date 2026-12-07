@@ -3,8 +3,10 @@ import path from 'node:path';
 
 /** The lock sits outside the executable tree so --fresh and build updates cannot remove it. */
 export async function withInstanceLock<T>(directory: string, work: () => Promise<T>): Promise<T> {
-  const file = path.join(path.dirname(directory), '.locks', path.basename(directory) + '.json');
+  return withFileLock(path.join(path.dirname(directory), '.locks', path.basename(directory) + '.json'), work);
+}
 
+export async function withFileLock<T>(file: string, work: () => Promise<T>): Promise<T> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   let handle;
 
@@ -22,7 +24,7 @@ export async function withInstanceLock<T>(directory: string, work: () => Promise
         }
       }
 
-      throw new Error(`BDS instance is busy: ${directory}`, { cause: error });
+      throw new Error(`BDS resource is busy: ${file}`, { cause: error });
     }
   }
 

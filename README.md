@@ -6,7 +6,7 @@ https://bedrock-core.drav.dev/docs/bds-runner
 
 ## Contributing
 
-Open an issue or pull request in this repository.
+Use Node.js 26 LTS (26.13.0 or newer). Run `yarn install --immutable`, then `node src/cli.ts help` to use the CLI from a checkout. Run `yarn test` for the runner test suite.
 
 ## License
 

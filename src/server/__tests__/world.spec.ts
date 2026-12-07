@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import nbt from 'prismarine-nbt';
 import { afterEach, describe, expect, it } from 'vitest';
-import { enableBetaApis } from '../world';
+import { enableBetaApis } from '../world.ts';
 
 describe('generated world experiments', () => {
   const directories: string[] = [];

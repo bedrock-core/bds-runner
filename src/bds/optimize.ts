@@ -7,8 +7,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { bdsHome, pinnedVersion, serverExecutable } from './paths';
-import { resolveBds } from './resolve';
+import { pinnedVersion, serverExecutable } from './paths.ts';
+import { resolveBds } from './resolve.ts';
+import { withFileLock } from '../server/lock.ts';
 
 /** The converter reports this when it could not process the packs. */
 const RESOURCE_PROCESSING_ERROR = 7;
@@ -221,7 +222,11 @@ class Tally {
   readonly packs: OptimizedPack[] = [];
   #current: OptimizedPack | undefined;
 
-  constructor(private readonly outDir: string, names: string[]) {
+  readonly #outDir: string;
+
+  constructor(outDir: string, names: string[]) {
+    this.#outDir = outDir;
+
     for (const name of names) { this.#ensure(name); }
   }
 
@@ -318,7 +323,7 @@ class Tally {
 
   /** The pack a written file belongs to: the first segment of its path below the output root. */
   #owner(destination: string): OptimizedPack | undefined {
-    const relative = path.relative(this.outDir, destination.trim());
+    const relative = path.relative(this.#outDir, destination.trim());
 
     if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) { return undefined; }
 
@@ -402,35 +407,29 @@ export async function optimizePacks(options: OptimizeOptions): Promise<OptimizeR
         + 'Build again, or run with --unpack first.');
   }
 
-  // A previous run's output for these packs, so a pack that no longer emits a file does not keep
-  // the old one. Only the directories about to be written are touched.
-  for (const name of names) { await fs.rm(path.join(outDir, name), { recursive: true, force: true }); }
-
   await fs.mkdir(outDir, { recursive: true });
-
-  // The converter parses the config as JSON and takes the paths as written, so they go in
-  // absolute and with forward slashes — a Windows path would otherwise need escaping.
-  const configDir = path.join(bdsHome(), 'optimize');
-  const configFile = path.join(configDir, `pack_optimizer_config-${process.pid}.json`);
-
-  await fs.mkdir(configDir, { recursive: true });
-  await fs.writeFile(configFile, `${JSON.stringify({
-    input_directory: packsDir.replaceAll('\\', '/'),
-    output_directory: outDir.replaceAll('\\', '/'),
-
-    ...modern ? (mode === undefined ? {} : { mode }) : (unpack ? { unpack: true } : {}),
-
-    // Always on. The per-file lines are the only record of what anything weighed before, so they
-    // are collected whatever the caller wants echoed.
-    verbose_logging: true,
-  }, null, 2)}\n`);
-
-  onProgress(`${unpack ? 'unpacking' : 'optimizing'} ${names.length} pack(s) with BDS ${resolved.version}`);
-
-  const started = Date.now();
-  const tally = new Tally(outDir, names);
+  const work = await fs.mkdtemp(path.join(outDir, '.bc-optimize-'));
+  const output = path.join(work, 'output');
+  const configFile = path.join(work, 'config.json');
 
   try {
+    await fs.mkdir(output);
+    await fs.writeFile(configFile, `${JSON.stringify({
+      input_directory: packsDir.replaceAll('\\', '/'),
+      output_directory: output.replaceAll('\\', '/'),
+
+      ...modern ? (mode === undefined ? {} : { mode }) : (unpack ? { unpack: true } : {}),
+
+      // Always on. The per-file lines are the only record of what anything weighed before, so they
+      // are collected whatever the caller wants echoed.
+      verbose_logging: true,
+    }, null, 2)}\n`);
+
+    onProgress(`${unpack ? 'unpacking' : 'optimizing'} ${names.length} pack(s) with BDS ${resolved.version}`);
+
+    const started = Date.now();
+    const tally = new Tally(output, names);
+
     await new Promise<void>((resolve, reject) => {
       const executable = process.platform === 'win32'
         ? path.join(resolved.dir, serverExecutable())
@@ -445,9 +444,10 @@ export async function optimizePacks(options: OptimizeOptions): Promise<OptimizeR
           : { ...process.env, LD_LIBRARY_PATH: '.' },
       });
 
+      let stopError: Error | undefined;
       const timer = setTimeout(() => {
-        child.kill();
-        reject(new Error(`the converter did not finish within ${Math.round(wallMs / 1000)}s`));
+        stopError = new Error(`the converter did not finish within ${Math.round(wallMs / 1000)}s`);
+        child.kill('SIGKILL');
       }, wallMs);
 
       timer.unref();
@@ -462,11 +462,11 @@ export async function optimizePacks(options: OptimizeOptions): Promise<OptimizeR
             // server that starts serving would otherwise sit here until the wall clock.
             if (SERVING_RE.test(text)) {
               clearTimeout(timer);
-              child.kill();
-              reject(new Error(
+              stopError = new Error(
                 `BDS ${resolved.version} ignored PackOptimizerConfigPath and started serving instead. `
                 + 'Select a build and platform that support pack optimization.',
-              ));
+              );
+              child.kill('SIGKILL');
             }
 
             return;
@@ -488,6 +488,12 @@ export async function optimizePacks(options: OptimizeOptions): Promise<OptimizeR
       child.once('close', (code) => {
         clearTimeout(timer);
 
+        if (stopError) {
+          reject(stopError);
+
+          return;
+        }
+
         if (code === 0) {
           resolve();
 
@@ -499,35 +505,69 @@ export async function optimizePacks(options: OptimizeOptions): Promise<OptimizeR
           : `the converter exited ${code ?? 'on a signal'}`));
       });
     });
-  } finally {
-    await fs.rm(configFile, { force: true });
-  }
 
-  const expected = mode ?? (modern === true ? 'brpak' : modern === false ? 'brarchive' : undefined);
+    const expected = mode ?? (modern === true ? 'brpak' : modern === false ? 'brarchive' : undefined);
 
-  for (const pack of tally.packs) {
-    pack.mode = await outputMode(path.join(outDir, pack.name), expected);
+    for (const pack of tally.packs) {
+      pack.mode = await outputMode(path.join(output, pack.name), expected);
 
-    if (expected !== undefined && pack.mode !== expected) {
-      throw new Error(`BDS ${resolved.version} wrote ${pack.mode} output for ${pack.name}, expected ${expected}.`);
+      if (expected !== undefined && pack.mode !== expected) {
+        throw new Error(`BDS ${resolved.version} wrote ${pack.mode} output for ${pack.name}, expected ${expected}.`);
+      }
+
+      pack.sizeBefore = await dirSize(path.join(packsDir, pack.name));
+      pack.sizeAfter = await dirSize(path.join(output, pack.name));
     }
 
-    pack.sizeBefore = await dirSize(path.join(packsDir, pack.name));
-    pack.sizeAfter = await dirSize(path.join(outDir, pack.name));
+    const outputModeName = tally.packs[0].mode;
+
+    if (tally.packs.some(pack => pack.mode !== outputModeName)) {
+      throw new Error('the converter wrote inconsistent output formats across packs');
+    }
+
+    await withFileLock(path.join(outDir, '.bc-optimize.lock'), () => publishPacks(names, output, outDir));
+
+    return {
+      packs: tally.packs,
+      bdsVersion: resolved.version,
+      outDir,
+      durationMs: Date.now() - started,
+      mode: outputModeName,
+      unpacked: outputModeName === 'unpacked',
+    };
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+}
+
+/** Replace only validated pack directories, restoring prior outputs if a rename fails. */
+async function publishPacks(names: string[], staged: string, outDir: string): Promise<void> {
+  const previous = await fs.mkdtemp(path.join(outDir, '.bc-previous-'));
+  const saved: string[] = [];
+  const installed: string[] = [];
+
+  try {
+    for (const name of names) {
+      const destination = path.join(outDir, name);
+
+      try {
+        await fs.rename(destination, path.join(previous, name));
+        saved.push(name);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; }
+      }
+
+      await fs.rename(path.join(staged, name), destination);
+      installed.push(name);
+    }
+  } catch (error) {
+    for (const name of installed) { await fs.rename(path.join(outDir, name), path.join(staged, name)); }
+
+    for (const name of saved) { await fs.rename(path.join(previous, name), path.join(outDir, name)); }
+
+    await fs.rmdir(previous);
+    throw error;
   }
 
-  const output = tally.packs[0].mode;
-
-  if (tally.packs.some(pack => pack.mode !== output)) {
-    throw new Error('the converter wrote inconsistent output formats across packs');
-  }
-
-  return {
-    packs: tally.packs,
-    bdsVersion: resolved.version,
-    outDir,
-    durationMs: Date.now() - started,
-    mode: output,
-    unpacked: output === 'unpacked',
-  };
+  await fs.rm(previous, { recursive: true, force: true });
 }

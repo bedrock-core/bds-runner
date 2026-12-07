@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { deployPacks, discoverPacks } from '../packs';
-import { writeWorldPackReferences } from '../world';
+import { deployPacks, discoverPacks } from '../packs.ts';
+import { writeWorldPackReferences } from '../world.ts';
 
 const roots: string[] = [];
 

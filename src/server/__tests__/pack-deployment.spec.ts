@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { deployPacks, discoverPacks, type PackVersion } from '../packs';
+import { deployPacks, discoverPacks, type PackVersion } from '../packs.ts';
 
 interface TestManifest {
   format_version: number;

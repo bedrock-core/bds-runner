@@ -25,11 +25,11 @@
 		"url": "git+https://github.com/bedrock-core/bds-runner.git"
 	},
 	"type": "module",
-	"types": "src/index.ts",
+	"types": "dist/index.d.ts",
 	"exports": {
 		".": {
-			"types": "./src/index.ts",
-			"import": "./src/index.ts"
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
 		},
 		"./schemas/config.schema.json": "./schemas/config.schema.json"
 	},
@@ -38,27 +38,26 @@
 	},
 	"sideEffects": false,
 	"files": [
-		"src/**/*",
+		"dist/**/*",
 		"bin/**/*",
-		"schemas/**/*",
-		"README.md"
+		"schemas/**/*"
 	],
 	"scripts": {
 		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"build": "tsc -p tsconfig.json --noEmit",
+		"build": "tsc -p tsconfig.build.json",
 		"lint": "eslint .",
-		"test": "vitest run && node --test scripts/tests/workspace-bds.test.mjs",
-		"acceptance:optimize": "node scripts/optimizer-acceptance.mjs",
+		"test": "vitest run",
+		"acceptance:optimize": "node scripts/optimizer-acceptance.mts",
 		"coverage": "vitest run --coverage",
-		"fetch": "node bin/bc-bds.mjs fetch",
-		"where": "node bin/bc-bds.mjs where",
+		"fetch": "node src/cli.ts fetch",
+		"where": "node src/cli.ts where",
 		"changeset": "changeset",
 		"version-packages": "changeset version && yarn install --mode=update-lockfile",
-		"release": "yarn lint && yarn typecheck && yarn test && node scripts/publish-tarballs.mjs && changeset tag",
-		"clean": "node scripts/clean.mjs"
+		"release": "yarn lint && yarn typecheck && yarn test && node scripts/publish.mts && changeset tag",
+		"clean": "node scripts/clean.mts",
+		"prepack": "yarn build"
 	},
 	"dependencies": {
-		"jiti": "^2.7.0",
 		"prismarine-nbt": "^2.7.0",
 		"yauzl": "^3.2.0"
 	},
@@ -76,7 +75,7 @@
 		"vitest": "^4.1.10"
 	},
 	"engines": {
-		"node": ">=20"
+		"node": ">=26.13.0"
 	},
 	"publishConfig": {
 		"access": "public"

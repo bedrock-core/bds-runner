@@ -4,12 +4,12 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type OptimizeMode, optimizePacks } from '../optimize';
+import { type OptimizeMode, optimizePacks } from '../optimize.ts';
 
 const { spawn, resolveBds } = vi.hoisted(() => ({ spawn: vi.fn(), resolveBds: vi.fn() }));
 
 vi.mock('node:child_process', () => ({ spawn }));
-vi.mock('../resolve', () => ({ resolveBds }));
+vi.mock('../resolve.ts', () => ({ resolveBds }));
 
 const roots: string[] = [];
 
@@ -205,7 +205,13 @@ describe('PackOptimizer output modes', () => {
       for (const name of ['first to pack', 'second']) { await writePack(config.output_directory, name, 'brarchive'); }
     });
 
+    const previous = path.join(options.outDir, 'second');
+
+    await fs.mkdir(previous, { recursive: true });
+    await fs.writeFile(path.join(previous, 'keep.txt'), 'previous build');
     await expect(optimizePacks({ ...options, mode: 'brpak' })).rejects.toThrow(/wrote brarchive.*expected brpak/);
+    expect(await fs.readFile(path.join(previous, 'keep.txt'), 'utf8')).toBe('previous build');
+    expect(await fs.readdir(options.outDir)).toEqual(['second']);
   });
 
   it('does not mistake a retained manifest marker for an actual archive', async () => {

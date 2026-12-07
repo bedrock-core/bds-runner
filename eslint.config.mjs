@@ -9,11 +9,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig([
   {
-    ignores: ['.bds/**', 'dist/**', 'node_modules/**'],
+    ignores: ['.bds/**', 'coverage/**', 'dist/**', 'node_modules/**'],
   },
 
   {
-    files: ['**/*.js', '**/*.mjs', '**/*.ts'],
+    files: ['**/*.js', '**/*.mjs', '**/*.ts', '**/*.mts'],
     ...stylistic.configs.customize({
       indent: 2,
       quotes: 'single',
@@ -24,7 +24,7 @@ export default defineConfig([
   },
 
   {
-    files: ['**/*.js', '**/*.mjs', '**/*.ts'],
+    files: ['**/*.js', '**/*.mjs', '**/*.ts', '**/*.mts'],
     rules: {
       '@stylistic/padding-line-between-statements': [
         'error',
@@ -44,7 +44,7 @@ export default defineConfig([
   },
 
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.mts'],
     extends: [
       js.configs.recommended,
       ...tseslint.configs.recommended,

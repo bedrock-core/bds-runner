@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { connectDebugger } from '../debugger';
+import { connectDebugger } from '../debugger.ts';
 
 afterEach(() => { vi.useRealTimers(); });
 

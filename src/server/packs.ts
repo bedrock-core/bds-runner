@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { type PackDeployment, readDeploymentRecord, versionResourcePacks } from './pack-deployment';
+import { type PackDeployment, readDeploymentRecord, versionResourcePacks } from './pack-deployment.ts';
 
 export type PackVersion = number[] | string;
 

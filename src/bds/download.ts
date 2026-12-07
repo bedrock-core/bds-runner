@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
-import { type BdsBuild, fetchBuild } from './versions';
+import { type BdsBuild, fetchBuild } from './versions.ts';
 
 /**
  * Keep this a bare `name/version` token. The download host resets the connection for any
@@ -77,11 +77,19 @@ async function downloadOnce(
   expectedBytes: number,
   onProgress: (message: string) => void,
 ): Promise<void> {
-  const response = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, 'accept': 'application/zip,*/*' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+  let response: Response;
+
+  try {
+    response = await fetch(url, {
+      headers: { 'User-Agent': USER_AGENT, 'accept': 'application/zip,*/*' },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok || !response.body) {
     throw new Error(`GET ${url} returned ${response.status} ${response.statusText}`);
@@ -210,11 +218,10 @@ export async function fetchBds(options: FetchOptions): Promise<BdsBuild> {
   const onProgress = options.onProgress ?? ((): void => {});
 
   const build = await fetchBuild(version, channel, platform);
-  const staging = `${destDir}.tmp-${process.pid}`;
-  const zipPath = path.join(staging, `bedrock-server-${version}.zip`);
 
-  await fs.rm(staging, { recursive: true, force: true });
-  await fs.mkdir(staging, { recursive: true });
+  await fs.mkdir(path.dirname(destDir), { recursive: true });
+  const staging = await fs.mkdtemp(`${destDir}.tmp-`);
+  const zipPath = path.join(staging, `bedrock-server-${version}.zip`);
 
   try {
     const mb = (build.sizeInBytes / 1024 / 1024).toFixed(0);

@@ -63,13 +63,7 @@ const SCRIPT_ERROR_RE = /\bERROR\]\s*\[Scripting\]\s*(?:\[([^\]]*)\]\s*)?(.+?)\s
  */
 const UNCAUGHT_RE = /^[A-Za-z_$][\w$]*Error\b:\s|\bat\s+\S[^()]*\([^)]*:\d+\)/;
 
-/**
- * A run starts at its batch/expected announcement. The console is one stream across every `runset`
- * in a session, so parsing anchors on the last announcement and ignores everything before it.
- */
-export const RUN_ANCHOR_RE = new RegExp(`${BATCH_RE.source}|${EXPECTED_RE.source}`);
-
-export type Outcome = 'pass' | 'fail' | 'absent' | 'unobservable';
+export type Outcome = 'pass' | 'fail' | 'absent';
 
 export interface Verdict {
   id: string;
@@ -242,7 +236,7 @@ export function reconcile(report: Report): Verdict[] {
   }
 
   // A verdict for a test never announced as loaded is still counted.
-  for (const id of [...report.passed, ...failedById.keys()]) {
+  for (const id of new Set([...report.passed, ...failedById.keys()])) {
     if (report.loaded.includes(id)) { continue; }
 
     verdicts.push(
@@ -272,7 +266,6 @@ export interface Summary {
   passed: number;
   failed: number;
   absent: number;
-  unobservable: number;
   total: number;
   expected: number | null;
   tag: string | null;
@@ -296,7 +289,7 @@ export function summarise(report: Report): Summary {
 
   if (report.noTestsForTag !== null) {
     infraError = `the engine found no tests for tag '${report.noTestsForTag}'`;
-  } else if (report.expected === null && verdicts.length === 0) {
+  } else if (verdicts.length === 0) {
     infraError
       = 'the engine announced no test run at all — the pack may not have loaded, or these log lines have been renamed by a newer engine';
   }
@@ -306,7 +299,6 @@ export function summarise(report: Report): Summary {
     passed: count('pass'),
     failed: count('fail'),
     absent: count('absent'),
-    unobservable: count('unobservable'),
     total: verdicts.length,
     expected: report.expected,
     tag: report.tag,

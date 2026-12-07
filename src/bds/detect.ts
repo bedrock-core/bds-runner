@@ -11,9 +11,9 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Channel } from './download';
-import { CONFIG_FILE } from './paths';
-import { fetchIndex } from './versions';
+import type { Channel } from './download.ts';
+import { CONFIG_FILE } from './paths.ts';
+import { fetchIndex } from './versions.ts';
 
 /** Never walked: package installs, build output, the runner's own cache, and worlds. */
 const SKIP = new Set([

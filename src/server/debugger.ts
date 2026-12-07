@@ -1,4 +1,4 @@
-import type { BdsServer } from './process';
+import type { BdsServer } from './process.ts';
 
 /** Native connection attempts must finish before another attempt is queued. */
 export async function connectDebugger(server: Pick<BdsServer, 'send' | 'waitForLine'>, port: number, timeoutMs: number): Promise<void> {

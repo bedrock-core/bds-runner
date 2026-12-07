@@ -1,4 +1,4 @@
-import { parseReport, summarise, type Summary } from './parse';
+import { parseReport, summarise, type Summary } from './parse.ts';
 
 /** Aggregate separate native invocations without losing earlier verdicts at the next run anchor. */
 export function summariseSelection(transcript: string, fragments: readonly string[], requested: readonly string[]): Summary {

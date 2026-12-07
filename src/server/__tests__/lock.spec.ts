@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vitest';
-import { withInstanceLock } from '../lock';
+import { withInstanceLock } from '../lock.ts';
 
 it('locks one instance, releases failures, and reclaims an exited owner', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bc-bds-lock-'));

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type DetectedPin, detectFloor, writeDetectedConfig } from '../detect';
+import { type DetectedPin, detectFloor, writeDetectedConfig } from '../detect.ts';
 
 const roots: string[] = [];
 

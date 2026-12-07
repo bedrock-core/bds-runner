@@ -1,10 +1,10 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createWriteStream, type WriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { serverExecutable } from '../bds/paths';
+import { serverExecutable } from '../bds/paths.ts';
 
 /** `[2026-08-10 21:08:29:300 INFO] Server started.` — verified on BDS 1.26.43.1. */
 const READY_RE = /\bServer started\b/;
@@ -47,6 +47,7 @@ export class BdsServer {
   #exited = false;
   #exitCode: number | null = null;
   #disposed = false;
+  #stopping?: Promise<void>;
   #lastLineAt = 0;
   #cleanup?: () => void;
 
@@ -85,6 +86,7 @@ export class BdsServer {
   async start(): Promise<void> {
     await fs.mkdir(path.dirname(this.#options.logFile), { recursive: true });
     this.#log = createWriteStream(this.#options.logFile, { flags: 'w' });
+    await once(this.#log, 'open');
 
     const executable = process.platform === 'win32'
       ? path.join(this.#options.serverDir, serverExecutable())
@@ -102,18 +104,23 @@ export class BdsServer {
         : { ...process.env, LD_LIBRARY_PATH: '.' },
     });
 
+    // BDS can close its console before Node delivers the child's close event.
+    this.#child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE' && error.code !== 'EOF' && error.code !== 'ERR_STREAM_DESTROYED') {
+        this.#onLine(`BDS console write failed: ${error.message}`);
+      }
+    });
     this.#lastLineAt = Date.now();
 
     for (const stream of [this.#child.stdout, this.#child.stderr]) {
       createInterface({ input: stream }).on('line', line => this.#onLine(line));
     }
 
-    this.#child.once('exit', (code) => {
+    this.#child.once('close', (code) => {
       this.#exited = true;
       this.#exitCode = code;
       this.#events.emit('exit', code);
     });
-    this.#child.once('error', error => this.#events.emit('failure', error));
 
     // A server that outlives the runner holds the world lock and the port. Signal and `exit`
     // handlers cannot await, so this path kills synchronously; the graceful path is `stop()`.
@@ -130,6 +137,7 @@ export class BdsServer {
         this.stopGracefullyOnSignal = false;
         process.stdout.write('\n  stopping the server (Ctrl+C again to kill it)\n');
         this.#child.stdin.write('stop\n');
+        disarm();
         arm();
 
         return;
@@ -144,15 +152,27 @@ export class BdsServer {
       process.once('SIGHUP', onSignal);
     };
 
+    const disarm = (): void => {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      process.off('SIGHUP', onSignal);
+    };
+
     arm();
     process.once('exit', kill);
 
     this.#cleanup = (): void => {
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
-      process.off('SIGHUP', onSignal);
+      disarm();
       process.off('exit', kill);
     };
+
+    try {
+      await once(this.#child, 'spawn');
+    } catch (error) {
+      this.#exited = true;
+      await this.dispose();
+      throw error;
+    }
   }
 
   /** Resolves once the server process has ended, however that happened. */
@@ -210,6 +230,14 @@ export class BdsServer {
   }
 
   waitForReady(timeoutMs = 180_000): Promise<string> {
+    if (!this.#exited) {
+      const startup = this.#tail.find(line => READY_RE.test(line) || FATAL_RES.some(re => re.test(line)));
+
+      if (startup) {
+        return READY_RE.test(startup) ? Promise.resolve(startup) : Promise.reject(new Error(`Server startup failed: ${startup}`));
+      }
+    }
+
     return this.waitForLine(READY_RE, timeoutMs, 'the server to start');
   }
 
@@ -227,25 +255,14 @@ export class BdsServer {
     return () => { this.#events.off('line', listener); };
   }
 
-  /** Waits until the server has been quiet for `idleMs`, or `wallMs` elapses, or it exits. */
-  async waitForQuiet(idleMs: number, wallMs: number): Promise<'quiet' | 'wall' | 'exit'> {
-    const deadline = Date.now() + wallMs;
+  /** Asks the server to stop, then escalates. Always resolves. */
+  stop(graceMs = 30_000): Promise<void> {
+    if (!this.#child || this.#exited) { return Promise.resolve(); }
 
-    for (;;) {
-      if (this.#exited) { return 'exit'; }
-
-      if (Date.now() >= deadline) { return 'wall'; }
-
-      if (this.idleMs >= idleMs) { return 'quiet'; }
-
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
+    return this.#stopping ??= this.#stop(this.#child, graceMs);
   }
 
-  /** Asks the server to stop, then escalates. Always resolves. */
-  async stop(graceMs = 30_000): Promise<void> {
-    if (!this.#child || this.#exited) { return; }
-
+  async #stop(child: ChildProcessWithoutNullStreams, graceMs: number): Promise<void> {
     const exited = new Promise<void>(resolve => this.#events.once('exit', () => resolve()));
 
     try {
@@ -262,11 +279,11 @@ export class BdsServer {
 
     if (await waitFor(graceMs)) { return; }
 
-    this.#child.kill('SIGTERM');
+    child.kill('SIGTERM');
 
     if (await waitFor(10_000)) { return; }
 
-    this.#child.kill('SIGKILL');
+    child.kill('SIGKILL');
     await waitFor(5_000);
   }
 
@@ -277,6 +294,12 @@ export class BdsServer {
 
     await this.stop();
     this.#cleanup?.();
-    this.#log?.end();
+
+    if (this.#log && !this.#log.closed) {
+      const closed = once(this.#log, 'close');
+
+      this.#log.end();
+      await closed;
+    }
   }
 }

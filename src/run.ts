@@ -1,18 +1,18 @@
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { loadConfig, logsDir, resolveInstance, serverDir as instanceDirectory } from './bds/paths';
-import { resolveBds } from './bds/resolve';
-import { parseReport, type Summary, summarise } from './report/parse';
-import { deployPacks, discoverPacks } from './server/packs';
-import { discardWorld, provisionServer, resetWorldChunks } from './server/provision';
-import { BdsServer } from './server/process';
-import { enableBetaApis, writeWorldPackReferences } from './server/world';
-import { withInstanceLock } from './server/lock';
-import { ScriptProfiler, type ScriptProfile } from './server/profile';
-import { connectDebugger } from './server/debugger';
-import type { PropertyValue } from './server/properties';
-import { testSelection } from './server/test-selection';
-import { summariseSelection } from './report/selection';
+import { loadConfig, logsDir, resolveInstance, serverDir as instanceDirectory } from './bds/paths.ts';
+import { resolveBds } from './bds/resolve.ts';
+import { parseReport, type Summary, summarise } from './report/parse.ts';
+import { deployPacks, discoverPacks } from './server/packs.ts';
+import { discardWorld, provisionServer, resetWorldChunks } from './server/provision.ts';
+import { BdsServer } from './server/process.ts';
+import { enableBetaApis, writeWorldPackReferences } from './server/world.ts';
+import { withInstanceLock } from './server/lock.ts';
+import { ScriptProfiler, type ScriptProfile } from './server/profile.ts';
+import { connectDebugger } from './server/debugger.ts';
+import type { PropertyValue } from './server/properties.ts';
+import { testSelection } from './server/test-selection.ts';
+import { summariseSelection } from './report/selection.ts';
 
 export interface RunOptions {
 
@@ -145,6 +145,14 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
 
   if (settings.debug?.timeoutMs !== undefined && (!Number.isFinite(settings.debug.timeoutMs) || settings.debug.timeoutMs <= 0)) { throw new Error('Debugger timeout must be positive'); }
 
+  for (const [name, value] of [['idleMs', settings.idleMs], ['wallMs', settings.wallMs]] as const) {
+    if (!Number.isFinite(value) || value <= 0) { throw new Error(`${name} must be positive`); }
+  }
+
+  if (settings.expectRegistered !== undefined && (!Number.isSafeInteger(settings.expectRegistered) || settings.expectRegistered < 1)) {
+    throw new Error('expectRegistered must be a positive integer');
+  }
+
   const packs = await discoverPacks(settings.packsDirs);
 
   onProgress(`packs: ${packs.map(p => `${p.name} (${p.kind}, ${p.slug})`).join(', ')}`);
@@ -162,8 +170,9 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
   const bds = await resolveBds({
     onProgress,
     offline: settings.offline,
-    version: config.version,
-    channel: config.channel,
+    version: settings.bdsVersion,
+    channel: settings.bdsChannel,
+    configPath: settings.configPath,
   });
   const version = bds.version;
 
@@ -213,6 +222,7 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       // level.dat can exist even when the initial boot or experiment write fails. Leaving it
       // behind makes provisioning treat the world as ready and skips the only point that enables
       // Beta APIs, so the next run fails until someone manually passes --fresh.
+        await bootstrap.dispose();
         await discardWorld(worldDir);
         onProgress('first boot did not finish; discarded the incomplete world');
 
@@ -323,6 +333,8 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       // to the transcript. Duration measures the tests, not how long someone spent looking at them.
       const result = buildResult(server.transcript, settings, logFile, version, Date.now() - started, selectedTests ? summariseSelection(server.transcript, fragments, selectedTests) : undefined);
 
+      if (server.exited) { result.summary.infraError = 'BDS exited during GameTest execution.'; }
+
       if (profile) { result.profile = profile; }
 
       await settings.onResult?.(result);
@@ -330,6 +342,8 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       if (settings.keepAlive && !server.exited) {
         await holdForInspection(server, settings.port, onProgress);
       }
+
+      options.signal?.throwIfAborted();
 
       return result;
     } finally {
@@ -372,10 +386,11 @@ function buildResult(
     .filter(v => v.outcome !== 'pass' && !knownFailures.includes(v.id))
     .map(v => v.id);
 
-  if (settings.expectRegistered !== undefined && summary.expected !== null
-    && summary.expected !== settings.expectRegistered) {
+  const registered = summary.expected ?? (selectedSummary ? summary.total - summary.absent : null);
+
+  if (settings.expectRegistered !== undefined && registered !== settings.expectRegistered) {
     summary.infraError
-      = `expected ${settings.expectRegistered} registered tests but the engine announced ${summary.expected}. `
+      = `expected ${settings.expectRegistered} registered tests but the engine announced ${registered ?? 'no count'}. `
         + 'A suite was probably added, removed, or failed to register.';
   }
 

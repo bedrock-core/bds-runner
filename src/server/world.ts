@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import nbt from 'prismarine-nbt';
-import type { PackVersion } from './packs';
+import type { PackVersion } from './packs.ts';
 
 /**
  * Enabling Beta APIs on a Bedrock Dedicated Server.
