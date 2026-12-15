@@ -42,7 +42,10 @@ it('copies native CPU and diagnostics captures while preserving existing capture
     }
   } };
   const profiler = new ScriptProfiler(server, path.join(root, 'server'), path.join(root, 'evidence'));
+  const previous = path.join(root, 'evidence', '1-new.cpuprofile');
 
+  await fs.mkdir(path.dirname(previous));
+  await fs.writeFile(previous, 'previous run');
   await profiler.start();
   const result = await profiler.stop();
 
@@ -50,6 +53,7 @@ it('copies native CPU and diagnostics captures while preserving existing capture
   expect(result.cpuProfiles).toHaveLength(1);
   expect(result.diagnostics).toHaveLength(1);
   expect(await fs.readFile(path.join(logs, 'existing.cpuprofile'), 'utf8')).toBe('keep');
+  expect(await fs.readFile(previous, 'utf8')).toBe('previous run');
   expect(await fs.readFile(result.cpuProfiles[0], 'utf8')).toBe('{"nodes":[]}');
   expect(JSON.parse(await fs.readFile(path.join(result.directory, 'captures.json'), 'utf8'))).toEqual(result);
 });
@@ -63,6 +67,22 @@ it('rejects a second start while a capture is active', async () => {
 
   await profiler.start();
   await expect(profiler.start()).rejects.toThrow('already active');
+});
+
+it.each([
+  'Diagnostics capture failed to open file',
+  'Profiler stopped. Failed to save profile.',
+  'Failed to capture diagnostics.',
+])('reports the native capture failure even if BDS exits: %s', async (message) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bc-script-profile-'));
+  const server = { exited: false, transcript: '', send(): void {} };
+  const profiler = new ScriptProfiler(server, root, path.join(root, 'evidence'));
+
+  roots.push(root);
+  await profiler.start();
+  server.transcript = `[20:53:00 ERROR] ${message}\n`;
+  server.exited = true;
+  await expect(profiler.stop()).rejects.toThrow(message);
 });
 
 it('rejects a native capture outside the server log directories', async () => {

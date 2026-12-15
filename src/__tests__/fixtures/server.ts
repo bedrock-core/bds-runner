@@ -9,6 +9,7 @@ if (!existsSync(world)) { copyFileSync('seed.dat', world); }
 console.info('Experiment(s) active: gtst');
 console.info('Server started.');
 const input = createInterface({ input: process.stdin });
+let captureError = false;
 
 input.on('line', (command) => {
   const tag = command.match(/run gametest runset (\w+)$/)?.[1];
@@ -20,7 +21,15 @@ input.on('line', (command) => {
 
     if (tag === 'idle') { return; }
 
+    captureError = tag === 'captureerror';
     console.info('onTestStructureLoaded: fixture:one');
+
+    if (tag === 'late') {
+      setTimeout(() => console.info('onTestPassed: fixture:one'), 250);
+
+      return;
+    }
+
     console.info(tag === 'failure' ? 'onTestFailed: fixture:one - wrong block' : 'onTestPassed: fixture:one');
   }
 
@@ -31,6 +40,8 @@ input.on('line', (command) => {
   if (command === 'script profiler stop' || command === 'script diagnostics stopcapture') {
     const cpu = command === 'script profiler stop';
     const file = cpu ? 'logs/test.cpuprofile' : 'logs/test.mcstats';
+
+    if (cpu && captureError) { console.info('[20:00:00 ERROR] [Scripting] [fixture] TypeError: during capture'); }
 
     mkdirSync('logs', { recursive: true });
     writeFileSync(file, 'fixture');

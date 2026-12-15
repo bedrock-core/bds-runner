@@ -84,6 +84,67 @@ it('returns a failing result when the execution deadline expires with missing ve
   expect(await main(args('--tag', 'idle', '--timeout', '0.1'))).toBe(1);
 });
 
+it.each(['--timeout', '--idle'])('ignores a late pass during profile collection after %s', async (limit) => {
+  vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  const json = path.join(root, 'result.json');
+
+  expect(await main(args('--tag', 'late', limit, '0.1', '--profile', '--json', json))).toBe(1);
+  const result = JSON.parse(await fs.readFile(json, 'utf8'));
+
+  expect(result.verdicts).toMatchObject([{ id: 'fixture:one', outcome: 'fail' }]);
+  expect(result.profile.diagnostics).toHaveLength(1);
+});
+
+it('retains the profile transcript and reports uncaught errors during capture', async () => {
+  const result = await runGameTests({ packsDirs: pack, configPath: config, offline: true, tag: 'captureerror', profile: true });
+
+  expect(result.transcript).toContain('Diagnostics capture stopped');
+  expect(result.summary.passed).toBe(1);
+  expect(result.summary.infraError).toContain('1 uncaught script error');
+});
+
+it('gives each selected test its own idle window within the shared deadline', async () => {
+  const result = await runGameTests({
+    packsDirs: pack, configPath: config, offline: true, tests: ['fixture:one', 'fixture:two'],
+    idleMs: 100, wallMs: 400,
+    onServerReady: () => new Promise(resolve => setTimeout(resolve, 150)),
+  });
+
+  expect(result.summary.passed).toBe(2);
+  expect(result.summary.infraError).toBeNull();
+});
+
+it('preserves the cancellation reason during debugger attachment and releases the instance', async () => {
+  const controller = new AbortController();
+  const reason = new Error('debug session cancelled');
+  const options = { packsDirs: pack, configPath: config, offline: true, tag: 'pass' };
+
+  await expect(runGameTests({
+    ...options, signal: controller.signal, debug: { timeoutMs: 2000 },
+    onProgress(message) {
+      if (message.includes('debugger waiting')) { setImmediate(() => controller.abort(reason)); }
+    },
+  })).rejects.toBe(reason);
+  expect((await runGameTests(options)).summary.passed).toBe(1);
+});
+
+it('does not publish a result when cancelled while collecting native captures', async () => {
+  const controller = new AbortController();
+  const reason = new Error('capture cancelled');
+  const onResult = vi.fn();
+
+  await expect(runGameTests({
+    packsDirs: pack, configPath: config, offline: true, tag: 'pass', profile: true,
+    signal: controller.signal, onResult,
+    onServerReady(server) {
+      server.onLine((line) => {
+        if (line.includes('Profiler stopped')) { controller.abort(reason); }
+      });
+    },
+  })).rejects.toBe(reason);
+  expect(onResult).not.toHaveBeenCalled();
+});
+
 it('stops a cancelled server and releases the instance for a retry', async () => {
   const controller = new AbortController();
   const options = { packsDirs: pack, configPath: config, offline: true, tag: 'pass' };

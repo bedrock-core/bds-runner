@@ -39,4 +39,11 @@ describe('IDE test selection and verdicts', () => {
     expect(summary.expected).toBeNull();
     expect(summary.infraError).toContain('no native verdict');
   });
+  it('keeps a timed-out selection failed if its pass arrives during the next test', () => {
+    const first = 'onTestStructureLoaded: example:one';
+    const second = 'onTestPassed: example:one\nonTestPassed: example:two';
+    const summary = summariseSelection(first + '\n' + second, [first, second], ['example:one', 'example:two']);
+
+    expect(summary.verdicts).toMatchObject([{ id: 'example:one', outcome: 'fail' }, { id: 'example:two', outcome: 'pass' }]);
+  });
 });

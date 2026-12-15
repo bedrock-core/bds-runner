@@ -3,6 +3,19 @@ import { connectDebugger } from '../debugger.ts';
 
 afterEach(() => { vi.useRealTimers(); });
 
+it('does not leave a pending reply when the server exits before a retry', async () => {
+  vi.useFakeTimers();
+  const server = {
+    send: vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw new Error('BDS exited'); }),
+    waitForLine: vi.fn().mockResolvedValue('Failed to start debugger'),
+  };
+  const failed = expect(connectDebugger(server, 19144, 10000)).rejects.toThrow('BDS exited');
+
+  await vi.runAllTimersAsync();
+  await failed;
+  expect(server.waitForLine).toHaveBeenCalledTimes(1);
+});
+
 it('keeps one native connection attempt pending until BDS acknowledges it', async () => {
   vi.useFakeTimers();
   let acknowledge!: (line: string) => void;

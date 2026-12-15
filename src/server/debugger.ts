@@ -9,13 +9,11 @@ export async function connectDebugger(server: Pick<BdsServer, 'send' | 'waitForL
 
     if (remaining <= 0) { throw new Error('Timed out waiting for the Minecraft debugger to connect'); }
 
-    const reply = server.waitForLine(/debugger connected to host|failed to start debugger/i, remaining, 'the Minecraft debugger to connect');
-
     server.send(`script debugger connect localhost ${port}`);
-    const line = await reply;
+    const line = await server.waitForLine(/debugger connected to host|failed to start debugger/i, remaining, 'the Minecraft debugger to connect');
 
     if (/debugger connected to host/i.test(line)) { return; }
 
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await new Promise(resolve => setTimeout(resolve, Math.min(200, deadline - Date.now())));
   }
 }

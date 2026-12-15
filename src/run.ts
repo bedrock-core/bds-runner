@@ -156,6 +156,7 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
   const packs = await discoverPacks(settings.packsDirs);
 
   onProgress(`packs: ${packs.map(p => `${p.name} (${p.kind}, ${p.slug})`).join(', ')}`);
+  options.signal?.throwIfAborted();
 
   // `resolveBds` reports the build it actually settled on, which is not the pin when that is
   // `latest` or when BC_BDS_PATH supplied the server.
@@ -225,7 +226,7 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
         await bootstrap.dispose();
         await discardWorld(worldDir);
         onProgress('first boot did not finish; discarded the incomplete world');
-
+        options.signal?.throwIfAborted();
         throw error;
       } finally {
         detachAbort();
@@ -237,6 +238,7 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       if (result.changed) { onProgress(`enabled experiments: ${result.experiments.join(', ')}`); }
     }
 
+    options.signal?.throwIfAborted();
     await resetWorldChunks(worldDir);
     const deployment = await deployPacks(serverDir, worldDir, packs);
 
@@ -257,7 +259,6 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
     });
     const detachAbort = stopOnAbort(options.signal, server);
     let profiler: ScriptProfiler | undefined;
-    let profile: ScriptProfile | undefined;
 
     try {
       options.signal?.throwIfAborted();
@@ -284,7 +285,9 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
         await connectDebugger(server, debugPort, settings.debug.timeoutMs ?? 120000);
       }
 
+      options.signal?.throwIfAborted();
       await settings.onServerReady?.(server, serverDir);
+      options.signal?.throwIfAborted();
 
       if (settings.profile) {
         const directory = typeof settings.profile === 'object' ? settings.profile.directory : undefined;
@@ -308,7 +311,7 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
 
           onProgress(`running ${id}`);
           server.send(`execute in overworld positioned ${settings.origin} run gametest run ${id}`);
-          await waitForRun(server, settings.idleMs, Math.max(1, deadline - Date.now()), 1, offset);
+          await waitForRun(server, settings.idleMs, deadline, 1, offset, id);
           fragments.push(server.transcript.slice(offset));
 
           if (server.exited) { break; }
@@ -316,28 +319,38 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       } else {
         onProgress(`running ${selection.label}`);
         server.send(`execute in overworld positioned ${settings.origin} run ${selection.command}`);
-        await waitForRun(server, settings.idleMs, settings.wallMs, settings.expectRegistered);
+        await waitForRun(server, settings.idleMs, deadline, settings.expectRegistered);
       }
 
       options.signal?.throwIfAborted();
+
+      // Capture collection and manual inspection can emit more verdicts after the deadline.
+      const transcript = server.transcript;
+      const summary = selectedTests
+        ? summariseSelection(transcript, fragments, selectedTests)
+        : summarise(parseReport(transcript));
+      let profile: ScriptProfile | undefined;
 
       if (profiler) {
         const capture = profiler;
 
         profiler = undefined;
         profile = await capture.stop();
+        options.signal?.throwIfAborted();
+        // Uncaught errors still count throughout capture, even when verdicts are fixed.
+        summary.scriptErrors.push(...parseReport(server.transcript.slice(transcript.length)).scriptErrors);
         onProgress(`native captures: ${profile.directory}`);
       }
 
-      // The verdicts are fixed here, before anything a person does in the held-open world can add
-      // to the transcript. Duration measures the tests, not how long someone spent looking at them.
-      const result = buildResult(server.transcript, settings, logFile, version, Date.now() - started, selectedTests ? summariseSelection(server.transcript, fragments, selectedTests) : undefined);
+      const result = buildResult(server.transcript, settings, logFile, version, Date.now() - started, summary);
 
       if (server.exited) { result.summary.infraError = 'BDS exited during GameTest execution.'; }
 
       if (profile) { result.profile = profile; }
 
+      options.signal?.throwIfAborted();
       await settings.onResult?.(result);
+      options.signal?.throwIfAborted();
 
       if (settings.keepAlive && !server.exited) {
         await holdForInspection(server, settings.port, onProgress);
@@ -346,12 +359,18 @@ export async function runGameTests(options: RunOptions): Promise<RunResult> {
       options.signal?.throwIfAborted();
 
       return result;
+    } catch (error) {
+      // Stopping BDS can reject a pending debugger or profiler operation.
+      options.signal?.throwIfAborted();
+      throw error;
     } finally {
       detachAbort();
 
-      if (profiler) { await profiler.stop().catch(error => onProgress(`profiling cleanup: ${String(error)}`)); }
-
-      await server.dispose();
+      try {
+        if (profiler) { await profiler.stop().catch(error => onProgress(`profiling cleanup: ${String(error)}`)); }
+      } finally {
+        await server.dispose();
+      }
 
       // The plots stay while someone is looking; once the server is down the world is wiped.
       if (settings.keepAlive) {
@@ -378,15 +397,14 @@ function buildResult(
   logFile: string,
   bdsVersion: string,
   durationMs: number,
-  selectedSummary?: Summary,
+  summary: Summary,
 ): RunResult {
-  const summary = selectedSummary ?? summarise(parseReport(transcript));
   const knownFailures = settings.knownFailures ?? [];
   const regressions = summary.verdicts
     .filter(v => v.outcome !== 'pass' && !knownFailures.includes(v.id))
     .map(v => v.id);
 
-  const registered = summary.expected ?? (selectedSummary ? summary.total - summary.absent : null);
+  const registered = summary.expected ?? (settings.tests || settings.test ? summary.total - summary.absent : null);
 
   if (settings.expectRegistered !== undefined && registered !== settings.expectRegistered) {
     summary.infraError
@@ -460,29 +478,35 @@ async function holdForInspection(
 async function waitForRun(
   server: BdsServer,
   idleMs: number,
-  wallMs: number,
+  deadline: number,
   expectRegistered?: number,
   offset = 0,
+  requestedId?: string,
 ): Promise<void> {
-  const deadline = Date.now() + wallMs;
+  const started = Date.now();
+  let inspected = offset;
 
-  for (;;) {
-    if (server.exited) { return; }
+  while (!server.exited) {
+    if (server.transcript.length > inspected) {
+      inspected = server.transcript.length;
+      const report = parseReport(server.transcript.slice(offset));
+      const verdicts = [...report.passed, ...report.failed.map(failure => failure.id)];
+      const expected = report.expected ?? expectRegistered;
 
-    const report = parseReport(server.transcript.slice(offset));
-    const accounted = report.passed.length + report.failed.length;
-    const expected = report.expected ?? expectRegistered;
+      if (report.noTestsForTag !== null) { return; }
 
-    if (expected !== undefined && expected !== null && accounted >= expected) { return; }
+      if (requestedId) {
+        if (verdicts.some(id => id.toLowerCase() === requestedId.toLowerCase())) { return; }
+      } else if (expected !== undefined && new Set(verdicts).size >= expected) { return; }
+    }
 
-    if (report.noTestsForTag !== null) { return; }
+    // Console silence before this command belongs to setup or to a previous selection.
+    const now = Date.now();
+    const quiet = Math.min(server.idleMs, now - started);
+    const remaining = Math.min(deadline - now, idleMs - quiet);
 
-    if (Date.now() >= deadline) { return; }
+    if (remaining <= 0) { return; }
 
-    // Silence ends the run whether or not anything was accounted for; a run that produced nothing
-    // has already failed.
-    if (server.idleMs >= idleMs) { return; }
-
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await new Promise(resolve => setTimeout(resolve, Math.min(remaining, requestedId ? 25 : 500)));
   }
 }

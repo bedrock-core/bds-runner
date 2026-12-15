@@ -34,6 +34,10 @@ export class ScriptProfiler {
     const lines = this.#server.transcript.slice(this.transcriptStart).split(/\r?\n/).filter(line => !line.includes('[Scripting]'));
 
     for (const line of lines) {
+      if (/(?:Profiler stopped\. Failed to save profile|Diagnostics capture failed to open file|Failed to capture diagnostics)\.?\s*$/i.test(line)) {
+        throw new Error(`Native capture failed: ${line.trim()}`);
+      }
+
       const reported = /(?:Profiler stopped\. Profile saved to|Diagnostics capture stopped - saved to)\s*['"](.+\.(?:cpuprofile|mcstats))['"]\s*$/i.exec(line)?.[1];
 
       if (!reported) { continue; }
@@ -100,11 +104,21 @@ export class ScriptProfiler {
 
     if (stable < 3) { throw new Error(`Native capture files did not finish writing; see ${result.directory}`); }
 
-    for (const [index, file] of [...candidates.keys()].entries()) {
-      const destination = path.join(result.directory, `${index + 1}-${path.basename(file)}`);
+    let index = 0;
 
-      await fs.copyFile(file, destination);
-      (file.endsWith('.cpuprofile') ? result.cpuProfiles : result.diagnostics).push(destination);
+    for (const file of candidates.keys()) {
+      // A caller can reuse a capture directory across runs or concurrent instances.
+      for (;;) {
+        const destination = path.join(result.directory, `${++index}-${path.basename(file)}`);
+
+        try {
+          await fs.copyFile(file, destination, fs.constants.COPYFILE_EXCL);
+          (file.endsWith('.cpuprofile') ? result.cpuProfiles : result.diagnostics).push(destination);
+          break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+        }
+      }
     }
 
     await fs.writeFile(path.join(result.directory, 'captures.json'), `${JSON.stringify(result, null, 2)}\n`);
