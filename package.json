@@ -70,7 +70,7 @@
 		"@types/yauzl": "^2.10.3",
 		"@vitest/coverage-v8": "^4.1.10",
 		"eslint": "^10.5.0",
-		"typescript": "^6.0.3",
+		"typescript": "^7.0.0",
 		"typescript-eslint": "^8.62.0",
 		"vitest": "^4.1.10"
 	},
