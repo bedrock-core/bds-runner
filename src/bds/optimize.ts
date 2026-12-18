@@ -254,12 +254,12 @@ class Tally {
   }
 
   line(text: string): void {
-    // `bake pack <src> to <dest>, archive root <dest>/<pack>/__brarchive` — the archive root is
-    // read rather than the paths either side of " to ", which a directory name could contain.
+    // The archive root can be nested under subpacks/<variant>. Splitting the
+    // preceding source and destination on " to " is ambiguous for directory names.
     const baked = /, archive root (.+)$/.exec(text);
 
     if (/^(?:bake|optimize) pack /.test(text) && baked?.[1] !== undefined) {
-      this.#current = this.#ensure(path.basename(path.dirname(baked[1])));
+      this.#current = this.#owner(baked[1]);
 
       return;
     }

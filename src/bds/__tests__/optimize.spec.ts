@@ -236,6 +236,34 @@ describe('PackOptimizer output modes', () => {
     await expect(optimizePacks({ ...options, mode: 'brpak' })).rejects.toThrow(/did not write a pack/);
   });
 
+  it.each([
+    ['optimize', 'brpak'],
+    ['bake', 'brarchive'],
+  ] as const)('attributes nested %s records to the top-level pack', async (verb, mode) => {
+    const options = await fixture();
+
+    converter(async (config, stdout) => {
+      await writePack(config.output_directory, 'first to pack', mode);
+      await writePack(config.output_directory, 'second', mode);
+
+      for (const style of ['classic', 'vanilla']) {
+        const subpack = path.join('first to pack', 'subpacks', style);
+        const source = path.join(config.input_directory, subpack);
+        const destination = path.join(config.output_directory, subpack);
+
+        stdout.write(`${verb} pack ${source} to ${destination}, archive root ${path.join(destination, '__brarchive')}\n`);
+        stdout.write('add archive entry textures/block.png with size 10 vs 20\n');
+      }
+    });
+
+    const { packs } = await optimizePacks({ ...options, mode });
+
+    expect(packs).toMatchObject([
+      { name: 'first to pack', entries: 2, bytesBefore: 40, bytesAfter: 20 },
+      { name: 'second', entries: 0 },
+    ]);
+  });
+
   it('reads modern BRPAK entry counts without counting its internal copies as loose files', async () => {
     const options = await fixture();
 
