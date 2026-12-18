@@ -1,5 +1,11 @@
 # @bedrock-core/bds-runner
 
+## 1.0.1
+
+### Patch Changes
+
+- [`f384b6c`](https://github.com/bedrock-core/bds-runner/commit/f384b6c6ef9532aafc63fbff063a2945f72bcf00) Thanks [@drav0011](https://github.com/drav0011)! - Attribute nested subpack archives to their parent pack during optimization so conversion validates only top-level packs.
+
 ## 1.0.0
 
 ### Major Changes
