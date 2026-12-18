@@ -1,5 +1,15 @@
 # @bedrock-core/bds-runner
 
+## 1.0.0
+
+### Major Changes
+
+- [`37946b5`](https://github.com/bedrock-core/bds-runner/commit/37946b5f2c7af09aa1617d0e4db70c4e89096b2b) Thanks [@drav0011](https://github.com/drav0011)! - Require Node.js 26.15.1 or newer. Run the TypeScript source directly in a checkout and ship native ES modules with TypeScript declarations. The CLI rejects unknown options, missing values and duplicate single-value options. Test summaries expose pass, fail and absent outcomes. Use the result callback or IDE events to observe completion. Pack conversion validates all outputs before replacing existing packs. The public API includes `resetWorldChunks` and `writeWorldPackReferences` for custom test hosts.
+
+### Patch Changes
+
+- [`4bad471`](https://github.com/bedrock-core/bds-runner/commit/4bad471a24a997fdaf9516116a1e9fe8e49b15ff) Thanks [@drav0011](https://github.com/drav0011)! - Give each selected GameTest its own idle window within the shared deadline. A late pass cannot change a timed-out result. Retain profiler output and report capture failures, preserve cancellation during debugger attachment and release the server on interrupted runs.
+
 ## 0.3.1
 
 ### Patch Changes
