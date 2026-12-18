@@ -30,6 +30,29 @@ describe('discardWorld', () => {
 });
 
 describe('named instances', () => {
+  it('rejects a cache inside an aliased instance before a fresh copy', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bc-provision-'));
+    const home = path.join(root, 'home');
+    const alias = path.join(root, 'alias');
+    const cacheDir = path.join(home, 'server', 'main', 'cache');
+    const marker = path.join(cacheDir, 'keep.txt');
+
+    roots.push(root);
+    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.writeFile(marker, 'keep');
+    await fs.symlink(home, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    vi.stubEnv('BC_BDS_HOME', alias);
+
+    try {
+      await expect(provisionServer({
+        cacheDir, version: 'main', fresh: true, levelName: 'test', port: 19780, watchdogHangMs: 60000,
+      })).rejects.toThrow('outside');
+      expect(await fs.readFile(marker, 'utf8')).toBe('keep');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reuses one executable path, refreshes changed builds, and leaves other instances intact', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bc-provision-'));
 

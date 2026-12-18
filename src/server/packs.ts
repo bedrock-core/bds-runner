@@ -186,12 +186,16 @@ async function rejectLinkedDirectory(dir: string): Promise<void> {
  */
 export async function deployPacks(serverDir: string, worldDir: string, packs: PackInfo[]): Promise<PackDeployment> {
   const server = await fs.realpath(serverDir);
-  const world = path.resolve(worldDir);
+  const requestedWorld = path.resolve(worldDir);
+  const parent = path.dirname(requestedWorld);
   const worlds = path.join(server, 'worlds');
 
-  if (path.dirname(world) !== worlds) {
-    throw new Error(`pack deployment world must be a direct child of ${worlds}: ${world}`);
+  if (parent !== worlds && parent !== path.resolve(serverDir, 'worlds')) {
+    throw new Error(`pack deployment world must be a direct child of ${worlds}: ${requestedWorld}`);
   }
+
+  // Resolve only the server root so links below it remain visible to lstat.
+  const world = path.join(worlds, path.basename(requestedWorld));
 
   await rejectLinkedDirectory(worlds);
   await rejectLinkedDirectory(world);

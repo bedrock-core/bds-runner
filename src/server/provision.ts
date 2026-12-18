@@ -57,7 +57,12 @@ export async function provisionServer(options: ProvisionOptions): Promise<Provis
   validateDirectoryName(levelName);
   const dir = serverDirFor(version, instance);
   const source = await fs.realpath(cacheDir);
-  const relative = path.relative(dir, source);
+  const instanceRoot = await fs.realpath(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') { return dir; }
+
+    throw error;
+  });
+  const relative = path.relative(instanceRoot, source);
 
   if (relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
     throw new Error('The BDS source cache must be outside the executable instance.');

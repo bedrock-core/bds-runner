@@ -246,6 +246,26 @@ describe('deployPacks', () => {
     expect(await fs.readFile(marker, 'utf8')).toBe('keep');
   });
 
+  it('accepts a server alias but rejects linked worlds inside it', async () => {
+    const packs = await discoverPacks(await addon('test-addon', 'a'));
+    const { server, world } = await serverTree();
+    const external = await serverTree();
+    const alias = path.join(external.server, 'alias');
+    const link = process.platform === 'win32' ? 'junction' : 'dir';
+
+    await fs.symlink(server, alias, link);
+    const deployed = await deployPacks(alias, path.join(alias, 'worlds', path.basename(world)), packs);
+
+    expect(deployed.packs).toHaveLength(packs.length);
+    const linked = path.join(alias, 'worlds', 'linked');
+    const marker = path.join(external.world, 'behavior_packs', 'keep.txt');
+
+    await writeFile(marker);
+    await fs.symlink(external.world, linked, link);
+    await expect(deployPacks(alias, linked, packs)).rejects.toThrow(/regular directory/);
+    expect(await fs.readFile(marker, 'utf8')).toBe('keep');
+  });
+
   it('rejects a linked development folder without changing its target or the world copies', async () => {
     const packs = await discoverPacks(await addon('test-addon', 'a'));
     const { server, world } = await serverTree();
